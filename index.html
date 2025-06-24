@@ -740,57 +740,117 @@
             document.getElementById('studentTable').innerHTML = tableHtml;
         }
         
-        // --- MODIFIED EXPORT TO EXCEL ---
+        // --- UPDATED EXPORT TO EXCEL ---
         function exportToExcel() {
-            if (studentsData.length === 0) return showNotification('No data to export!', 'error');
+            if (studentsData.length === 0) {
+                return showNotification('No data to export!', 'error');
+            }
             try {
                 const wb = XLSX.utils.book_new();
 
-                // Create the detailed summary sheet with individual marks
-                const summary = studentsData.map((s, i) => {
+                // --- 1. Analytics Data Calculation ---
+                const totalStudents = studentsData.length;
+                const avgCGPA = (studentsData.reduce((sum, s) => sum + s.cgpa, 0) / totalStudents).toFixed(2);
+                const passCount = studentsData.filter(s => s.subjects.every(sub => !sub.failed)).length;
+                const passRate = ((passCount / totalStudents) * 100).toFixed(1) + '%';
+                const gradeCounts = Object.fromEntries(Object.keys(gradePoints).map(g => [g, 0]));
+                studentsData.forEach(s => s.subjects.forEach(sub => gradeCounts[sub.grade]++));
+
+                // --- 2. Structure Analytics Data for Sheet ---
+                const analyticsHeader = [{ A: 'Overall Analytics Summary' }];
+                const analyticsData = [
+                    { Metric: 'Total Students', Value: totalStudents },
+                    { Metric: 'Average CGPA', Value: avgCGPA },
+                    { Metric: 'Pass Rate', Value: passRate },
+                    { Metric: 'Students Passed', Value: passCount },
+                    { Metric: 'Students Failed', Value: totalStudents - passCount },
+                ];
+                
+                const gradeDistHeader = [{}, { A: 'Grade Distribution' }];
+                const gradeDistData = Object.entries(gradeCounts).map(([grade, count]) => ({ Metric: grade, Value: count }));
+
+                const subjectPerfHeader = [{}, { A: 'Subject Performance' }];
+                const subjectPerfData = subjects.map(subject => ({
+                    'Subject': subject.name,
+                    'Average Mark': (studentsData.reduce((sum, s) => sum + (s.subjects.find(sub => sub.name === subject.name)?.total || 0), 0) / totalStudents).toFixed(2)
+                }));
+                
+                // --- 3. Create Worksheet and Add Analytics ---
+                const ws = XLSX.utils.json_to_sheet(analyticsHeader, { skipHeader: true });
+                XLSX.utils.sheet_add_json(ws, analyticsData, { origin: 'A2' });
+                XLSX.utils.sheet_add_json(ws, gradeDistHeader, { skipHeader: true, origin: -1 });
+                XLSX.utils.sheet_add_json(ws, gradeDistData, { origin: -1 });
+                XLSX.utils.sheet_add_json(ws, subjectPerfHeader, { skipHeader: true, origin: -1 });
+                XLSX.utils.sheet_add_json(ws, subjectPerfData, { origin: -1 });
+                
+                // --- 4. Prepare Detailed Student Data ---
+                const studentMarksData = studentsData.map((s, i) => {
                     const subjectData = s.subjects.reduce((acc, sub) => {
-                        acc[`${sub.name} Grade`] = sub.grade;
                         acc[`${sub.name} T1`] = sub.t1;
                         acc[`${sub.name} T2`] = sub.t2;
                         acc[`${sub.name} T3`] = sub.t3;
                         acc[`${sub.name} TA`] = sub.ta;
                         acc[`${sub.name} Total`] = sub.total;
+                        acc[`${sub.name} Grade`] = sub.grade;
                         return acc;
                     }, {});
 
                     return {
-                        Rank: i + 1,
+                        'Rank': i + 1,
                         'Student ID': s.id,
-                        Name: s.name,
+                        'Name': s.name,
+                        'CGPA': parseFloat(s.cgpa.toFixed(2)),
                         ...subjectData,
-                        CGPA: parseFloat(s.cgpa.toFixed(2)),
                     };
                 });
+                
+                // --- 5. Add Student Data to the Same Sheet ---
+                const startRow = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).e.r + 4 : 0; // Add 3 blank rows for spacing
+                XLSX.utils.sheet_add_json(ws, studentMarksData, { origin: `A${startRow}` });
 
-                const detailed = studentsData.flatMap(s => s.subjects.map(sub => ({ 'Student ID': s.id, Name: s.name, Subject: sub.name, T1: sub.t1, T2: sub.t2, T3: sub.t3, TA: sub.ta, Total: sub.total, Grade: sub.grade, Credit: sub.credit })));
-                
-                XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summary), 'Summary with Marks');
-                XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detailed), 'Detailed (Long Format)');
-                
-                XLSX.writeFile(wb, `Student_Grades_${new Date().toISOString().slice(0, 10)}.xlsx`);
-                showNotification('Excel file downloaded!');
-            } catch (e) { 
-                showNotification('Excel export failed.', 'error'); 
-                console.error(e); 
+                // --- 6. Finalize and Download ---
+                XLSX.utils.book_append_sheet(wb, ws, 'Consolidated Report');
+                XLSX.writeFile(wb, `Student_Consolidated_Report_${new Date().toISOString().slice(0, 10)}.xlsx`);
+                showNotification('Consolidated Excel report downloaded!');
+
+            } catch (e) {
+                showNotification('Excel export failed.', 'error');
+                console.error(e);
             }
         }
         
         function exportToCSV() {
             if (studentsData.length === 0) return showNotification('No data to export!', 'error');
             try {
-                const headers = ['Rank', 'Student_ID', 'Name', ...subjects.map(s => `${s.name} Grade`), 'CGPA'];
-                const rows = studentsData.map((s, i) => [i + 1, s.id, `"${s.name}"`, ...s.subjects.map(sub => sub.grade), s.cgpa.toFixed(2)]);
-                const csv = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+                // Exporting the detailed student marks (wide format) to match the main table in Excel
+                const studentMarksData = studentsData.map((s, i) => {
+                    const subjectData = s.subjects.reduce((acc, sub) => {
+                        acc[`${sub.name} T1`] = sub.t1;
+                        acc[`${sub.name} T2`] = sub.t2;
+                        acc[`${sub.name} T3`] = sub.t3;
+                        acc[`${sub.name} TA`] = sub.ta;
+                        acc[`${sub.name} Total`] = sub.total;
+                        acc[`${sub.name} Grade`] = sub.grade;
+                        return acc;
+                    }, {});
+
+                    return {
+                        'Rank': i + 1,
+                        'Student ID': s.id,
+                        'Name': s.name,
+                        'CGPA': parseFloat(s.cgpa.toFixed(2)),
+                        ...subjectData,
+                    };
+                });
+
+                const ws = XLSX.utils.json_to_sheet(studentMarksData);
+                const csv = XLSX.utils.sheet_to_csv(ws);
+
                 const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
                 const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
                 a.download = `Student_Grades_Summary_${new Date().toISOString().slice(0, 10)}.csv`;
                 document.body.appendChild(a); a.click(); document.body.removeChild(a);
-                showNotification('CSV file downloaded!');
+                showNotification('Summary CSV file downloaded!');
             } catch (e) { showNotification('CSV export failed.', 'error'); console.error(e); }
         }
 
@@ -804,9 +864,8 @@
             try {
                 const { jsPDF } = window.jspdf;
                 const doc = new jsPDF('p', 'mm', 'a4');
-                doc.addPage();
                 doc.setFontSize(18);
-                doc.text('Full Student Grade Sheet', doc.internal.pageSize.getWidth() / 2, 15, { align: 'center' });
+                doc.text('Student Grade Summary', doc.internal.pageSize.getWidth() / 2, 15, { align: 'center' });
                 const head = [['Rank', 'ID', 'Name', ...subjects.map(s => s.name), 'CGPA']];
                 const body = studentsData.map((s, i) => [i + 1, s.id, s.name, ...s.subjects.map(sub => sub.grade), s.cgpa.toFixed(2)]);
                 doc.autoTable({
