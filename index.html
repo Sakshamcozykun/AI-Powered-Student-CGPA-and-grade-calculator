@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI-Powered Student Grade & CGPA Calculator</title>
-    <!-- Library for creating Excel files -->
+    <!-- Library for parsing and creating Excel files -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.17.0/xlsx.full.min.js"></script>
     <!-- Library for creating charts -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js"></script>
@@ -51,6 +51,7 @@
             gap: 15px;
             margin-bottom: 30px;
             flex-wrap: wrap;
+            align-items: center;
         }
         
         .btn {
@@ -74,6 +75,11 @@
             color: white;
         }
         
+        .btn-secondary {
+            background: linear-gradient(45deg, #43e97b, #38f9d7);
+            color: white;
+        }
+        
         .btn-success {
             background: linear-gradient(45deg, #56ab2f, #a8e6cf);
             color: white;
@@ -88,8 +94,28 @@
             background: linear-gradient(45deg, #ffc107, #f7971e);
             color: white;
         }
+
+        #csvFileInput {
+            display: none;
+        }
+
+        .file-upload-label {
+             padding: 12px 25px;
+             font-size: 14px;
+             border-radius: 25px;
+             cursor: pointer;
+             font-weight: 600;
+             text-transform: uppercase;
+             letter-spacing: 1px;
+             box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+             background: linear-gradient(45deg, #f9c449, #ee7752);
+             color: white;
+             display: flex;
+             align-items: center;
+             gap: 8px;
+        }
         
-        .btn:hover {
+        .btn:hover, .file-upload-label:hover {
             transform: translateY(-3px);
             box-shadow: 0 10px 20px rgba(0, 0, 0, 0.2);
         }
@@ -247,7 +273,6 @@
         .notification.success { background-color: #28a745; }
         .notification.error { background-color: #dc3545; }
 
-        /* Modal Styles */
         .modal-overlay {
             position: fixed; top: 0; left: 0; width: 100%; height: 100%;
             background: rgba(0, 0, 0, 0.6); z-index: 1000;
@@ -285,7 +310,10 @@
         <h1>🎓 AI-Powered Student Grade & CGPA Calculator</h1>
         
         <div class="controls">
-            <button class="btn btn-primary" onclick="generateData()">🎲 Generate Data</button>
+            <input type="file" id="csvFileInput" accept=".csv" onchange="handleFileSelect(event)">
+            <label for="csvFileInput" class="file-upload-label">📤 Upload CSV</label>
+            <button class="btn btn-primary" onclick="processUploadedFile()" id="processBtn" disabled>⚙️ Process Data</button>
+            <button class="btn btn-secondary" onclick="generateData()">🎲 Generate Demo</button>
             <button class="btn btn-success" onclick="exportToExcel()">📊 Excel</button>
             <button class="btn btn-success" onclick="exportToCSV()">📋 CSV</button>
             <button class="btn btn-info" onclick="exportToPDF()">📄 PDF Report</button>
@@ -332,7 +360,6 @@
         </div>
     </div>
 
-    <!-- AI Feedback Modal -->
     <div id="aiModal" class="modal-overlay">
         <div class="modal-content">
             <button class="modal-close" onclick="closeAiModal()">×</button>
@@ -349,12 +376,14 @@
     <script>
         let studentsData = [];
         let gradeChart, subjectChart, subjectGradeDistChart;
+        let uploadedFile = null;
 
+        // Configuration now matches the "Sub1", "Sub2" format
         const subjects = [
-            { name: 'Mathematics', credit: 4 }, { name: 'Physics', credit: 4 }, { name: 'Chemistry', credit: 4 },
-            { name: 'English', credit: 3 }, { name: 'Computer Science', credit: 3 }, { name: 'Biology', credit: 3 },
-            { name: 'History', credit: 2 }, { name: 'Geography', credit: 2 }, { name: 'Art', credit: 2 },
-            { name: 'Physical Education', credit: 1 }
+            { name: 'Sub1', credit: 4 }, { name: 'Sub2', credit: 4 }, { name: 'Sub3', credit: 4 },
+            { name: 'Sub4', credit: 3 }, { name: 'Sub5', credit: 3 }, { name: 'Sub6', credit: 3 },
+            { name: 'Sub7', credit: 2 }, { name: 'Sub8', credit: 2 }, { name: 'Sub9', credit: 2 },
+            { name: 'Sub10', credit: 1 }
         ];
         
         const gradePoints = { 'A+': 10, 'A': 9, 'B+': 8, 'B': 7, 'C+': 6, 'C': 5, 'D': 4, 'F': 0 };
@@ -368,8 +397,7 @@
             container.appendChild(notification);
             setTimeout(() => { if (container.contains(notification)) container.removeChild(notification); }, 5000);
         }
-
-        // --- AI MODAL FUNCTIONS ---
+        
         function openAiModal(title) {
             document.getElementById('aiModalTitle').textContent = title;
             document.getElementById('aiFeedbackContent').innerHTML = '';
@@ -386,9 +414,8 @@
             document.getElementById('aiFeedbackContent').innerHTML = htmlContent;
         }
 
-        // --- GEMINI API CALL ---
         async function callGemini(prompt) {
-            const apiKey = "";  // NOTE: This app uses a proxy that doesn't require a key.
+            const apiKey = "";  // This app uses a proxy that doesn't require a key.
             const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
             const payload = { contents: [{ role: "user", parts: [{ text: prompt }] }] };
 
@@ -398,28 +425,21 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload)
                 });
-
-                if (!response.ok) {
-                    throw new Error(`API Error: ${response.statusText} (Status: ${response.status})`);
-                }
-
+                if (!response.ok) throw new Error(`API Error: ${response.statusText}`);
                 const result = await response.json();
-
                 if (result.candidates && result.candidates.length > 0) {
                     return result.candidates[0].content.parts[0].text;
                 }
                 throw new Error('No content received from API.');
-
             } catch (error) {
                 console.error("Gemini API call failed:", error);
                 return `Error: Could not retrieve AI analysis. ${error.message}`;
             }
         }
         
-        // --- AI FEATURES ---
         async function getOverallAnalysis() {
             if (studentsData.length === 0) {
-                showNotification('Please generate data first!', 'error');
+                showNotification('Please generate or upload data first!', 'error');
                 return;
             }
             openAiModal('✨ Overall Performance Analysis');
@@ -433,22 +453,7 @@
                 return `${subject.name}: ${avg.toFixed(1)}%`;
             }).join(', ');
             
-            const prompt = `Act as an expert educational analyst. Based on the following data for a class of ${totalStudents} students, provide a concise but insightful analysis.
-            
-            **Overall Statistics:**
-            - Average CGPA: ${avgCGPA}
-            - Overall Pass Rate: ${passRate}%
-            
-            **Average Marks per Subject:**
-            ${subjectAverages}
-            
-            Please provide:
-            1.  A brief summary of the class's overall performance.
-            2.  Identify 2-3 subjects where students are performing strongest and weakest.
-            3.  Suggest potential reasons for these trends.
-            4.  Offer 2-3 actionable recommendations for educators to improve learning outcomes.
-            
-            Format your response clearly with headings.`;
+            const prompt = `Act as an expert educational analyst. Based on the following data for a class of ${totalStudents} students, provide a concise but insightful analysis.\n\n**Overall Statistics:**\n- Average CGPA: ${avgCGPA}\n- Overall Pass Rate: ${passRate}%\n\n**Average Marks per Subject:**\n${subjectAverages}\n\nPlease provide:\n1. A brief summary of the class's overall performance.\n2. Identify 2-3 subjects where students are performing strongest and weakest.\n3. Suggest potential reasons for these trends.\n4. Offer 2-3 actionable recommendations for educators to improve learning outcomes.\n\nFormat your response clearly with headings.`;
             
             const analysis = await callGemini(prompt);
             updateAiModalContent(analysis);
@@ -462,27 +467,12 @@
             
             const studentDetails = student.subjects.map(s => `- ${s.name}: ${s.total}/100 (Grade: ${s.grade})`).join('\n');
             
-            const prompt = `Act as a caring and constructive mentor. You are generating feedback for a student named ${student.name}.
-            
-            **Student's Performance:**
-            - Final CGPA: ${student.cgpa.toFixed(2)}
-            - Subject-wise performance:
-            ${studentDetails}
-            
-            Please provide personalized feedback that is:
-            1.  **Encouraging:** Start with a positive and encouraging tone.
-            2.  **Specific:** Mention 1-2 subjects where the student did well and 1-2 areas for improvement.
-            3.  **Actionable:** Provide concrete, simple suggestions for improvement. Avoid generic advice.
-            4.  **Concise:** Keep the feedback to 3-4 short paragraphs.
-            
-            Address the student by their name.`;
+            const prompt = `Act as a caring and constructive mentor. You are generating feedback for a student named ${student.name}.\n\n**Student's Performance:**\n- Final CGPA: ${student.cgpa.toFixed(2)}\n- Subject-wise performance:\n${studentDetails}\n\nPlease provide personalized feedback that is:\n1. **Encouraging:** Start with a positive and encouraging tone.\n2. **Specific:** Mention 1-2 subjects where the student did well and 1-2 areas for improvement.\n3. **Actionable:** Provide concrete, simple suggestions for improvement. Avoid generic advice.\n4. **Concise:** Keep the feedback to 3-4 short paragraphs.\n\nAddress the student by their name.`;
             
             const feedback = await callGemini(prompt);
             updateAiModalContent(feedback);
         }
 
-
-        // --- CORE APPLICATION LOGIC (UPDATED) ---
         function getGrade(totalMarks) {
             if (totalMarks >= 90) return 'A+'; if (totalMarks >= 80) return 'A';
             if (totalMarks >= 70) return 'B+'; if (totalMarks >= 60) return 'B';
@@ -494,57 +484,178 @@
             return totalMarks < 30;
         }
         
-        function generateRandomMarks() {
-            return {
-                t1: Math.floor(Math.random() * 30) + 1,
-                t2: Math.floor(Math.random() * 30) + 1,
-                t3: Math.floor(Math.random() * 40) + 1
-            };
-        }
-        
         function calculateCGPA(studentSubjects) {
             let totalWeightedPoints = 0, totalCredits = 0;
-            studentSubjects.forEach((subject, index) => {
-                const credit = subjects[index].credit;
+            studentSubjects.forEach((subject) => {
+                const credit = subject.credit;
                 const gradePoint = gradePoints[subject.grade];
                 totalWeightedPoints += gradePoint * credit;
                 totalCredits += credit;
             });
             return totalCredits > 0 ? totalWeightedPoints / totalCredits : 0;
         }
+
+        function handleFileSelect(event) {
+            uploadedFile = event.target.files[0];
+            const processBtn = document.getElementById('processBtn');
+            if (uploadedFile) {
+                showNotification(`Selected: ${uploadedFile.name}`, 'success');
+                processBtn.disabled = false;
+            } else {
+                processBtn.disabled = true;
+            }
+        }
+
+        function processUploadedFile() {
+            if (!uploadedFile) {
+                showNotification('Please select a CSV file first!', 'error');
+                return;
+            }
+            const loader = document.getElementById('loading');
+            loader.textContent = 'Processing uploaded file...';
+            loader.style.display = 'block';
+            document.getElementById('content').style.display = 'none';
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const csvText = e.target.result;
+                    parseCSVAndProcess(csvText);
+                    showNotification('File processed successfully!', 'success');
+                } catch (error) {
+                    showNotification(`Error processing file: ${error.message}`, 'error');
+                    console.error(error);
+                    loader.style.display = 'none';
+                }
+            };
+            reader.onerror = function() {
+                showNotification('Error reading file.', 'error');
+                loader.style.display = 'none';
+            };
+            reader.readAsText(uploadedFile);
+        }
         
+        // --- REWRITTEN CSV PARSING LOGIC ---
+        function parseCSVAndProcess(csvText) {
+            const lines = csvText.trim().split(/\r?\n/);
+            if (lines.length < 2) throw new Error("CSV is empty or has only a header.");
+
+            const headers = lines[0].trim().split(',').map(h => h.trim());
+            const studentsMap = new Map();
+
+            // Find column indices
+            const colIdx = {
+                id: headers.indexOf('Student ID'),
+                name: headers.indexOf('Name'),
+                subject: headers.indexOf('Subject'),
+                t1: headers.indexOf('T1'),
+                t2: headers.indexOf('T2'),
+                t3: headers.indexOf('T3'),
+                ta: headers.indexOf('TA')
+            };
+
+            if (Object.values(colIdx).some(idx => idx === -1)) {
+                throw new Error("CSV is missing one of the required columns: Student ID, Name, Subject, T1, T2, T3, TA");
+            }
+
+            for (let i = 1; i < lines.length; i++) {
+                if (lines[i].trim() === '') continue;
+                const values = lines[i].trim().split(',');
+
+                const studentId = parseInt(values[colIdx.id]);
+                const studentName = values[colIdx.name];
+                
+                if (!studentsMap.has(studentId)) {
+                    studentsMap.set(studentId, {
+                        id: studentId,
+                        name: studentName,
+                        subjects: []
+                    });
+                }
+                
+                const student = studentsMap.get(studentId);
+                const subjectName = values[colIdx.subject];
+                const subjectInfo = subjects.find(s => s.name === subjectName);
+                if (!subjectInfo) continue; // Skip if subject is not in our config
+
+                const t1 = parseInt(values[colIdx.t1]) || 0;
+                const t2 = parseInt(values[colIdx.t2]) || 0;
+                const t3 = parseInt(values[colIdx.t3]) || 0;
+                const ta = parseInt(values[colIdx.ta]) || 0;
+                
+                // Now includes TA in total marks
+                const totalMarks = t1 + t2 + t3 + ta;
+                const failed = isFailure(totalMarks);
+                const grade = failed ? 'F' : getGrade(totalMarks);
+
+                student.subjects.push({
+                    name: subjectName,
+                    credit: subjectInfo.credit,
+                    t1, t2, t3, ta,
+                    total: totalMarks,
+                    grade: grade,
+                    failed: failed
+                });
+            }
+            
+            const localStudentsData = Array.from(studentsMap.values());
+            
+            localStudentsData.forEach(student => {
+                student.cgpa = calculateCGPA(student.subjects);
+            });
+            
+            studentsData = localStudentsData;
+            studentsData.sort((a, b) => b.cgpa - a.cgpa);
+            
+            displayResults();
+            document.getElementById('loading').style.display = 'none';
+            document.getElementById('content').style.display = 'block';
+        }
+
+        // --- DEMO DATA GENERATION ---
         function generateData() {
             const loader = document.getElementById('loading');
-            loader.textContent = 'Generating data and reports...';
+            loader.textContent = 'Generating demo data...';
             loader.style.display = 'block';
             document.getElementById('content').style.display = 'none';
             
             setTimeout(() => {
-                studentsData = [];
-                const totalStudents = 300;
+                const localStudentsData = [];
+                const totalStudents = 100; // Reduced for faster demo generation
                 for (let i = 1; i <= totalStudents; i++) {
-                    const student = { id: i, name: `Student ${i.toString().padStart(3, '0')}`, subjects: [] };
-                    subjects.forEach((subject) => {
-                        const marks = generateRandomMarks();
-                        const totalMarks = marks.t1 + marks.t2 + marks.t3;
+                    const student = { id: i, name: `Demo Student ${i.toString().padStart(3, '0')}`, subjects: [] };
+                    subjects.forEach((subjectInfo) => {
+                        const marks = {
+                           t1: Math.floor(Math.random() * 20) + 1,
+                           t2: Math.floor(Math.random() * 20) + 1,
+                           t3: Math.floor(Math.random() * 35) + 1,
+                           ta: Math.floor(Math.random() * 25) + 1
+                        };
+                        const totalMarks = marks.t1 + marks.t2 + marks.t3 + marks.ta;
                         const failed = isFailure(totalMarks);
                         const grade = failed ? 'F' : getGrade(totalMarks);
                         student.subjects.push({
-                            name: subject.name, credit: subject.credit, t1: marks.t1, t2: marks.t2,
-                            t3: marks.t3, total: totalMarks, grade: grade, failed: failed
+                            name: subjectInfo.name, credit: subjectInfo.credit, t1: marks.t1, t2: marks.t2,
+                            t3: marks.t3, ta: marks.ta, total: totalMarks, grade: grade, failed: failed
                         });
                     });
                     student.cgpa = calculateCGPA(student.subjects);
-                    studentsData.push(student);
+                    localStudentsData.push(student);
                 }
+                studentsData = localStudentsData;
                 studentsData.sort((a, b) => b.cgpa - a.cgpa);
                 displayResults();
                 loader.style.display = 'none';
                 document.getElementById('content').style.display = 'block';
+                showNotification('Demo data generated!', 'success');
             }, 500);
         }
         
         function displayResults() {
+            if (studentsData.length === 0) {
+                 document.getElementById('content').style.display = 'none';
+                 return;
+            }
             const totalStudents = studentsData.length;
             const avgCGPA = studentsData.reduce((sum, s) => sum + s.cgpa, 0) / totalStudents;
             const passRate = (studentsData.filter(s => s.subjects.every(sub => !sub.failed)).length / totalStudents) * 100;
@@ -578,7 +689,10 @@
         
         function createSubjectChart() {
             const subjectAverages = subjects.map(subject => 
-                studentsData.reduce((sum, s) => sum + s.subjects.find(sub => sub.name === subject.name).total, 0) / studentsData.length
+                studentsData.reduce((sum, s) => {
+                    const subj = s.subjects.find(sub => sub.name === subject.name);
+                    return sum + (subj ? subj.total : 0);
+                }, 0) / studentsData.length
             );
             subjectChart = createChart('subjectChart', subjectChart, 'bar', {
                 labels: subjects.map(s => s.name),
@@ -595,7 +709,7 @@
             const datasets = gradeKeys.map((grade, index) => ({
                 label: grade,
                 data: subjectNames.map(name => studentsData.reduce((count, s) => 
-                    count + (s.subjects.find(sub => sub.name === name).grade === grade ? 1 : 0), 0)),
+                    count + (s.subjects.find(sub => sub.name === name)?.grade === grade ? 1 : 0), 0)),
                 backgroundColor: gradeColors[index % gradeColors.length]
             }));
             subjectGradeDistChart = createChart('subjectGradeDistChart', subjectGradeDistChart, 'bar', {
@@ -604,20 +718,25 @@
         }
 
         function displayTopBottomStudents() {
+            const topCount = Math.min(10, studentsData.length);
             const createList = (students, startRank) => students.map((s, i) => 
                 `<div class="student-item"><span class="student-rank">#${startRank + i}</span><span>${s.name}</span><span class="student-cgpa">${s.cgpa.toFixed(2)}</span></div>`
             ).join('');
-            document.getElementById('topStudentsList').innerHTML = createList(studentsData.slice(0, 10), 1);
-            document.getElementById('bottomStudentsList').innerHTML = createList(studentsData.slice(-10).reverse(), studentsData.length - 9);
+            document.getElementById('topStudentsList').innerHTML = createList(studentsData.slice(0, topCount), 1);
+            document.getElementById('bottomStudentsList').innerHTML = createList(studentsData.slice(-topCount).reverse(), studentsData.length - topCount + 1);
         }
         
         function displayStudentTable() {
-            const headers = ['Rank', 'ID', 'Name', ...subjects.map(s => s.name), 'CGPA', 'AI Feedback'];
+            const headers = ['Rank', 'ID', 'Name', ...subjects.map(s => `${s.name} (Grade)`), 'CGPA', 'AI Feedback'];
             let tableHtml = `<table><thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>
                 ${studentsData.map((s, i) => `
                     <tr>
                         <td>${i + 1}</td><td>${s.id}</td><td>${s.name}</td>
-                        ${s.subjects.map(sub => `<td class="grade-${sub.grade.charAt(0)}">${sub.grade} (${sub.t1},${sub.t2},${sub.t3})</td>`).join('')}
+                        ${subjects.map(subInfo => {
+                            const studentSub = s.subjects.find(ss => ss.name === subInfo.name);
+                            const grade = studentSub ? studentSub.grade : 'N/A';
+                            return `<td class="grade-${grade.charAt(0)}">${grade}</td>`;
+                        }).join('')}
                         <td><strong>${s.cgpa.toFixed(2)}</strong></td>
                         <td><button class="btn btn-ai" style="padding: 5px 10px; font-size: 12px;" onclick="getPersonalizedFeedback(${s.id})">✨ Feedback</button></td>
                     </tr>`).join('')}
@@ -625,100 +744,35 @@
             document.getElementById('studentTable').innerHTML = tableHtml;
         }
         
-        // --- EXPORT FUNCTIONS (MODIFIED) ---
         function exportToExcel() {
-            if (studentsData.length === 0) return showNotification('Please generate data first!', 'error');
+            if (studentsData.length === 0) return showNotification('No data to export!', 'error');
             try {
-                if (typeof XLSX === 'undefined') throw new Error('Excel library (XLSX) not found.');
-                
                 const wb = XLSX.utils.book_new();
-                const ws_data = [];
-
-                ws_data.push(["Student Grade Report"]);
-                ws_data.push([]);
-
-                studentsData.forEach((student, index) => {
-                    ws_data.push([`Rank: ${index + 1}`, `Student ID: ${student.id}`]);
-                    ws_data.push([`Name: ${student.name}`, `Overall CGPA: ${student.cgpa.toFixed(2)}`]);
-                    ws_data.push([]);
-                    
-                    ws_data.push(["Subject", "T1 Marks", "T2 Marks", "T3 Marks", "Total Marks", "Grade"]);
-                    
-                    student.subjects.forEach(subject => {
-                        ws_data.push([
-                            subject.name,
-                            subject.t1,
-                            subject.t2,
-                            subject.t3,
-                            subject.total,
-                            subject.grade
-                        ]);
-                    });
-
-                    ws_data.push([]);
-                    ws_data.push(["-------------------------------------------------------------------------------------------------"]);
-                    ws_data.push([]);
-                });
-
-                const ws = XLSX.utils.aoa_to_sheet(ws_data);
-
-                ws['!cols'] = [ { wch: 25 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 10 } ];
-                
-                const merges = [];
-                let currentRow = 0;
-                merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 5 } });
-                currentRow = 2;
-                studentsData.forEach(() => {
-                    const separatorRow = currentRow + 4 + subjects.length + 1;
-                    if (ws_data[separatorRow]) {
-                        merges.push({ s: { r: separatorRow, c: 0 }, e: { r: separatorRow, c: 5 } });
-                    }
-                    currentRow += 4 + subjects.length + 3;
-                });
-
-                ws['!merges'] = merges;
-
-                XLSX.utils.book_append_sheet(wb, ws, 'Student Reports');
-        
-                XLSX.writeFile(wb, `Student_Report_Cards_${new Date().toISOString().slice(0, 19).replace(/[:]/g, '-')}.xlsx`);
+                const summary = studentsData.map((s, i) => ({ Rank: i + 1, Student_ID: s.id, Name: s.name, ...Object.fromEntries(s.subjects.map(sub => [sub.name, sub.grade])), CGPA: parseFloat(s.cgpa.toFixed(2)) }));
+                const detailed = studentsData.flatMap(s => s.subjects.map(sub => ({ Student_ID: s.id, Name: s.name, Subject: sub.name, T1: sub.t1, T2: sub.t2, T3: sub.t3, TA: sub.ta, Total: sub.total, Grade: sub.grade, Credit: sub.credit })));
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summary), 'Summary');
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detailed), 'Detailed Marks');
+                XLSX.writeFile(wb, `Student_Grades_${new Date().toISOString().slice(0, 10)}.xlsx`);
                 showNotification('Excel file downloaded!');
             } catch (e) { showNotification('Excel export failed.', 'error'); console.error(e); }
         }
         
         function exportToCSV() {
-            if (studentsData.length === 0) return showNotification('Please generate data first!', 'error');
+            if (studentsData.length === 0) return showNotification('No data to export!', 'error');
             try {
-                const headers = ['Rank','Student_ID','Name','CGPA','Subject','T1','T2','T3','Total','Grade'];
-                let csvRows = [headers.join(',')];
-
-                studentsData.forEach((s, i) => {
-                    s.subjects.forEach(sub => {
-                        const row = [
-                            i + 1, s.id, `"${s.name}"`, s.cgpa.toFixed(2),
-                            sub.name, sub.t1, sub.t2, sub.t3, sub.total, sub.grade
-                        ];
-                        csvRows.push(row.join(','));
-                    });
-                });
-                
-                const csv = csvRows.join('\n');
+                const headers = ['Rank', 'Student_ID', 'Name', ...subjects.map(s => `${s.name} Grade`), 'CGPA'];
+                const rows = studentsData.map((s, i) => [i + 1, s.id, `"${s.name}"`, ...s.subjects.map(sub => sub.grade), s.cgpa.toFixed(2)]);
+                const csv = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
                 const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-                const a = document.createElement('a');
-                a.href = URL.createObjectURL(blob);
-                a.download = `Student_Grades_Detailed_${new Date().toISOString().slice(0, 19).replace(/[:]/g, '-')}.csv`;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
+                const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+                a.download = `Student_Grades_Summary_${new Date().toISOString().slice(0, 10)}.csv`;
+                document.body.appendChild(a); a.click(); document.body.removeChild(a);
                 showNotification('CSV file downloaded!');
             } catch (e) { showNotification('CSV export failed.', 'error'); console.error(e); }
         }
 
         async function exportToPDF() {
-            if (studentsData.length === 0) {
-                showNotification('Please generate data first!', 'error');
-                return;
-            }
-
+            if (studentsData.length === 0) return showNotification('No data to export!', 'error');
             const loader = document.getElementById('loading');
             showNotification('Generating PDF report...', 'success');
             loader.textContent = 'Generating PDF, please wait...';
@@ -727,92 +781,19 @@
             try {
                 const { jsPDF } = window.jspdf;
                 const doc = new jsPDF('p', 'mm', 'a4');
-                const pdfWidth = doc.internal.pageSize.getWidth();
-                let yPos = 15;
-
-                doc.setFontSize(22);
-                doc.setTextColor(44, 62, 80);
-                doc.text('Student Performance Dashboard', pdfWidth / 2, yPos, { align: 'center' });
-                yPos += 15;
-
-                const dashboardElement = document.createElement('div');
-                dashboardElement.style.position = 'absolute';
-                dashboardElement.style.left = '-9999px';
-                dashboardElement.style.width = '1400px';
-                dashboardElement.style.padding = '20px';
-                dashboardElement.style.backgroundColor = 'rgba(255, 255, 255, 0.98)';
-                
-                dashboardElement.appendChild(document.querySelector('.stats-grid').cloneNode(true));
-                dashboardElement.appendChild(document.querySelector('.charts-container').cloneNode(true));
-                document.body.appendChild(dashboardElement);
-
-                const canvas = await html2canvas(dashboardElement, { scale: 2, useCORS: true, backgroundColor: '#ffffff' });
-                document.body.removeChild(dashboardElement);
-
-                const imgData = canvas.toDataURL('image/png');
-                const imgHeight = (canvas.height * (pdfWidth - 20)) / canvas.width;
-                doc.addImage(imgData, 'PNG', 10, yPos, pdfWidth - 20, imgHeight);
-
-                studentsData.forEach((student, index) => {
-                    doc.addPage();
-                    yPos = 20;
-
-                    doc.setFontSize(18);
-                    doc.setTextColor(44, 62, 80);
-                    doc.text(`Student Report Card`, pdfWidth / 2, yPos, { align: 'center' });
-                    yPos += 15;
-
-                    doc.setFontSize(11);
-                    doc.setTextColor(108, 117, 125);
-                    doc.text(`Name:`, 14, yPos);
-                    doc.setTextColor(0, 0, 0);
-                    doc.text(`${student.name}`, 30, yPos);
-
-                    doc.setTextColor(108, 117, 125);
-                    doc.text(`Rank:`, 150, yPos);
-                    doc.setTextColor(0, 0, 0);
-                    doc.text(`${index + 1}`, 162, yPos);
-                    yPos += 7;
-
-                    doc.setTextColor(108, 117, 125);
-                    doc.text(`ID:`, 14, yPos);
-                    doc.setTextColor(0, 0, 0);
-                    doc.text(`${student.id}`, 30, yPos);
-
-                    doc.setTextColor(108, 117, 125);
-                    doc.text(`CGPA:`, 150, yPos);
-                    doc.setTextColor(0, 0, 0);
-                    doc.text(`${student.cgpa.toFixed(2)}`, 162, yPos);
-                    yPos += 15;
-
-                    const head = [['Subject', 'T1 Marks', 'T2 Marks', 'T3 Marks', 'Total', 'Grade']];
-                    const body = student.subjects.map(sub => [
-                        sub.name, sub.t1, sub.t2, sub.t3, sub.total, sub.grade
-                    ]);
-
-                    doc.autoTable({
-                        head: head,
-                        body: body,
-                        startY: yPos,
-                        theme: 'grid',
-                        headStyles: {
-                            fillColor: [102, 126, 234],
-                            textColor: [255, 255, 255],
-                            fontStyle: 'bold'
-                        },
-                        styles: { fontSize: 9, halign: 'center' },
-                        columnStyles: { 0: { halign: 'left', fontStyle: 'bold' } },
-                        didDrawPage: function (data) {
-                            const str = "Page " + doc.internal.getNumberOfPages();
-                            doc.setFontSize(10);
-                            doc.text(str, data.settings.margin.left, doc.internal.pageSize.height - 10);
-                        }
-                    });
+                doc.addPage();
+                doc.setFontSize(18);
+                doc.text('Full Student Grade Sheet', doc.internal.pageSize.getWidth() / 2, 15, { align: 'center' });
+                const head = [['Rank', 'ID', 'Name', ...subjects.map(s => s.name), 'CGPA']];
+                const body = studentsData.map((s, i) => [i + 1, s.id, s.name, ...s.subjects.map(sub => sub.grade), s.cgpa.toFixed(2)]);
+                doc.autoTable({
+                    head: head, body: body, startY: 25, theme: 'grid',
+                    headStyles: { fillColor: [102, 126, 234], textColor: [255, 255, 255] },
+                    styles: { fontSize: 6, cellPadding: 1.5, halign: 'center' },
+                    columnStyles: { 2: { cellWidth: 25, halign: 'left' }, }
                 });
-
-                doc.save(`Student_Report_Cards_${new Date().toISOString().slice(0, 19).replace(/[:]/g, '-')}.pdf`);
+                doc.save(`Student_Report_${new Date().toISOString().slice(0, 10)}.pdf`);
                 showNotification('PDF report downloaded!');
-
             } catch (e) {
                 showNotification('Failed to generate PDF.', 'error');
                 console.error(e);
@@ -821,7 +802,10 @@
             }
         }
         
-        window.onload = generateData;
+        window.onload = () => {
+             // Generate demo data on load to show functionality
+             generateData();
+        };
     </script>
 </body>
 </html>
