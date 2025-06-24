@@ -535,7 +535,6 @@
             reader.readAsText(uploadedFile);
         }
         
-        // --- REWRITTEN CSV PARSING LOGIC ---
         function parseCSVAndProcess(csvText) {
             const lines = csvText.trim().split(/\r?\n/);
             if (lines.length < 2) throw new Error("CSV is empty or has only a header.");
@@ -543,7 +542,6 @@
             const headers = lines[0].trim().split(',').map(h => h.trim());
             const studentsMap = new Map();
 
-            // Find column indices
             const colIdx = {
                 id: headers.indexOf('Student ID'),
                 name: headers.indexOf('Name'),
@@ -576,14 +574,13 @@
                 const student = studentsMap.get(studentId);
                 const subjectName = values[colIdx.subject];
                 const subjectInfo = subjects.find(s => s.name === subjectName);
-                if (!subjectInfo) continue; // Skip if subject is not in our config
+                if (!subjectInfo) continue;
 
                 const t1 = parseInt(values[colIdx.t1]) || 0;
                 const t2 = parseInt(values[colIdx.t2]) || 0;
                 const t3 = parseInt(values[colIdx.t3]) || 0;
                 const ta = parseInt(values[colIdx.ta]) || 0;
                 
-                // Now includes TA in total marks
                 const totalMarks = t1 + t2 + t3 + ta;
                 const failed = isFailure(totalMarks);
                 const grade = failed ? 'F' : getGrade(totalMarks);
@@ -612,7 +609,6 @@
             document.getElementById('content').style.display = 'block';
         }
 
-        // --- DEMO DATA GENERATION ---
         function generateData() {
             const loader = document.getElementById('loading');
             loader.textContent = 'Generating demo data...';
@@ -621,7 +617,7 @@
             
             setTimeout(() => {
                 const localStudentsData = [];
-                const totalStudents = 100; // Reduced for faster demo generation
+                const totalStudents = 100;
                 for (let i = 1; i <= totalStudents; i++) {
                     const student = { id: i, name: `Demo Student ${i.toString().padStart(3, '0')}`, subjects: [] };
                     subjects.forEach((subjectInfo) => {
@@ -744,17 +740,44 @@
             document.getElementById('studentTable').innerHTML = tableHtml;
         }
         
+        // --- MODIFIED EXPORT TO EXCEL ---
         function exportToExcel() {
             if (studentsData.length === 0) return showNotification('No data to export!', 'error');
             try {
                 const wb = XLSX.utils.book_new();
-                const summary = studentsData.map((s, i) => ({ Rank: i + 1, Student_ID: s.id, Name: s.name, ...Object.fromEntries(s.subjects.map(sub => [sub.name, sub.grade])), CGPA: parseFloat(s.cgpa.toFixed(2)) }));
-                const detailed = studentsData.flatMap(s => s.subjects.map(sub => ({ Student_ID: s.id, Name: s.name, Subject: sub.name, T1: sub.t1, T2: sub.t2, T3: sub.t3, TA: sub.ta, Total: sub.total, Grade: sub.grade, Credit: sub.credit })));
-                XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summary), 'Summary');
-                XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detailed), 'Detailed Marks');
+
+                // Create the detailed summary sheet with individual marks
+                const summary = studentsData.map((s, i) => {
+                    const subjectData = s.subjects.reduce((acc, sub) => {
+                        acc[`${sub.name} Grade`] = sub.grade;
+                        acc[`${sub.name} T1`] = sub.t1;
+                        acc[`${sub.name} T2`] = sub.t2;
+                        acc[`${sub.name} T3`] = sub.t3;
+                        acc[`${sub.name} TA`] = sub.ta;
+                        acc[`${sub.name} Total`] = sub.total;
+                        return acc;
+                    }, {});
+
+                    return {
+                        Rank: i + 1,
+                        'Student ID': s.id,
+                        Name: s.name,
+                        ...subjectData,
+                        CGPA: parseFloat(s.cgpa.toFixed(2)),
+                    };
+                });
+
+                const detailed = studentsData.flatMap(s => s.subjects.map(sub => ({ 'Student ID': s.id, Name: s.name, Subject: sub.name, T1: sub.t1, T2: sub.t2, T3: sub.t3, TA: sub.ta, Total: sub.total, Grade: sub.grade, Credit: sub.credit })));
+                
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summary), 'Summary with Marks');
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detailed), 'Detailed (Long Format)');
+                
                 XLSX.writeFile(wb, `Student_Grades_${new Date().toISOString().slice(0, 10)}.xlsx`);
                 showNotification('Excel file downloaded!');
-            } catch (e) { showNotification('Excel export failed.', 'error'); console.error(e); }
+            } catch (e) { 
+                showNotification('Excel export failed.', 'error'); 
+                console.error(e); 
+            }
         }
         
         function exportToCSV() {
